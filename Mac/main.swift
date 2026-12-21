@@ -2,7 +2,14 @@ import Foundation
 import Network
 import CryptoKit
 
-let device = CommandLine.arguments.dropFirst().first ?? "--demo"
+func deviceIdentifier(_ input: String) -> String {
+    let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+    let suffix = "(UDID)"
+    guard value.hasSuffix(suffix) else { return value }
+    return String(value.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+let device = deviceIdentifier(CommandLine.arguments.dropFirst().first ?? "--demo")
 let loopback = device == "--loopback"
 let demo = device == "--demo" || loopback
 let key = SymmetricKey(size: .bits128)
@@ -33,6 +40,8 @@ func execute(_ request: Packet) -> String {
 }
 
 if device == "--test" {
+    precondition(deviceIdentifier("  00008150-1234567890ABCDEF (UDID)  ") == "00008150-1234567890ABCDEF")
+    precondition(deviceIdentifier("iPhone (Work)") == "iPhone (Work)")
     let p = Packet(action:"set",latitude:31,longitude:121)
     let encrypted = try p.seal(key)
     let decoded = try Packet.open(encrypted,key)
