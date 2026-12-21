@@ -10,6 +10,23 @@ struct HelloWorldApp: App {
 
 final class Bridge: ObservableObject {
     @Published var host = ""
+    // The paired Mac reads this installation's random key via the app container.
+    private let installationKey: SymmetricKey? = {
+        var url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("TrackPairing.bin")
+        do {
+            if !FileManager.default.fileExists(atPath: url.path) {
+                let data = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+                try data.write(to: url, options: [.atomic, .completeFileProtection])
+            }
+            var flags = URLResourceValues()
+            flags.isExcludedFromBackup = true
+            try url.setResourceValues(flags)
+            let bytes = try Data(contentsOf: url)
+            return bytes.count == 32 ? SymmetricKey(data: bytes) : nil
+        } catch { return nil }
+    }()
+    @Published var demo = false
     @Published var secret = ""
     @Published var status = "请先连接 Mac"
     @Published var busy = false
@@ -18,13 +35,16 @@ final class Bridge: ObservableObject {
     func send(_ packet: Packet) {
         guard !busy else { return }
         let address = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let ip = IPv4Address(address),
-              let bytes = Data(base64Encoded: secret.trimmingCharacters(in: .whitespacesAndNewlines)),
-              bytes.count == 16 else {
-            status = "请检查 Mac IPv4 地址和会话密钥"
-            return
+        guard let ip = IPv4Address(address) else { status = "请检查 Mac IPv4 地址"; return }
+        let key: SymmetricKey
+        if demo {
+            guard let bytes = Data(base64Encoded:secret.trimmingCharacters(in:.whitespacesAndNewlines)),
+                  bytes.count == 16 else { status = "请检查演练密钥"; return }
+            key = SymmetricKey(data:bytes)
+        } else {
+            guard let local = installationKey else { status = "无法读取本机配对文件"; return }
+            key = local
         }
-        let key = SymmetricKey(data: bytes)
         guard let body = try? packet.seal(key) else { status = "无法加密请求"; return }
         let link = NWConnection(host:.ipv4(ip),port:48621,using:.udp)
         current = link
@@ -49,7 +69,7 @@ final class Bridge: ObservableObject {
             }
             finish(message)
         }
-        DispatchQueue.main.asyncAfter(deadline:.now()+17) { finish("状态未知，请检查 Mac 和密钥") }
+        DispatchQueue.main.asyncAfter(deadline:.now()+17) { finish("状态未知，请检查 Mac 配对与网络") }
     }
 }
 
@@ -105,11 +125,14 @@ struct LocationView: View {
                     Form {
                         Section("Mac 终端显示的连接信息") {
                             TextField("Mac IPv4 地址",text:$bridge.host).keyboardType(.decimalPad)
-                            SecureField("会话密钥",text:$bridge.secret).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            Toggle("仅演练", isOn:$bridge.demo)
+                            if bridge.demo {
+                                SecureField("演练密钥",text:$bridge.secret).textInputAutocapitalization(.never).autocorrectionDisabled()
+                            }
                         }
                         Button("检查连接") { bridge.send(Packet(action:"status")) }.disabled(bridge.busy)
                         Text(bridge.status)
-                        Text("请连接同一 Wi-Fi。密钥仅在本次运行期间保留。命令执行后，请在其他地图中核实位置。").font(.footnote)
+                        Text("请连接同一 Wi-Fi。先打开本机 App，再启动 Mac 服务。命令执行后，请在其他地图中核实位置。").font(.footnote)
                     }.navigationTitle("连接 Mac").toolbar { Button("完成") { settings = false } }
                 }
             }
